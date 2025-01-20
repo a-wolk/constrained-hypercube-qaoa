@@ -69,74 +69,46 @@ def simulator(t, r, m_aqft, constraint, n_qbits):
     qc = QuantumCircuit(n_qbits + n_acc_qbits + 2, name="simulator")
 
     qft = QFT(num_qubits=n_acc_qbits, approximation_degree=m_aqft).to_gate()
-    qft_inv = qft.inverse()
 
     calc_flags_gate = calc_flags(m_aqft, constraint, n_acc_qbits)
 
     rx = RXGate(t/r)
 
     a, b, ws = constraint
+
+    def calc_constraint(j):
+        qc = QuantumCircuit(n_qbits + n_acc_qbits)
+
+        x_qbits = list(range(n_qbits))
+        acc_qbits = list(range(n_qbits, n_qbits + n_acc_qbits))
+
+        qc.x(x_qbits[j])
+        qc.append(qft, acc_qbits)
+        for i in range(n_qbits):
+            qc.append(add(ws[i], n_acc_qbits).control(1), [x_qbits[i]] + acc_qbits)
+        qc.x(x_qbits[j])
+
+        return qc.to_gate()
+    
+    def check_constraint(j):
+        qc = QuantumCircuit(n_qbits + n_acc_qbits + 2)
+
+        x_qbits = list(range(n_qbits))
+        acc_qbits = list(range(n_qbits, n_qbits + n_acc_qbits))
+        flag_qbits = list(range(n_qbits + n_acc_qbits, n_qbits + n_acc_qbits + 2))
+
+        qc.append(calc_constraint(j), x_qbits + acc_qbits)
+        qc.append(calc_flags_gate, acc_qbits + flag_qbits)
+        qc.append(calc_constraint(j).inverse(), x_qbits + acc_qbits)
+
+        return qc.to_gate()
+
+    trotter = list(range(n_qbits)) + list(range(n_qbits-1, -1, -1))
     for _ in range(r):
-        for j in range(n_qbits):
-            qc.x(x_qbits[j])
-            qc.append(qft, acc_qbits)
-            for i in range(n_qbits):
-                qc.append(add(ws[i], n_acc_qbits).control(1), [x_qbits[i]] + acc_qbits)
-            qc.x(x_qbits[j])
-
-            qc.append(calc_flags_gate, acc_qbits + flag_qbits)
-
-            qc.x(x_qbits[j])
-            for i in range(n_qbits):
-                qc.append(add(-ws[i], n_acc_qbits).control(1), [x_qbits[i]] + acc_qbits)
-            qc.append(qft_inv, acc_qbits)
-            qc.x(x_qbits[j])
-                
+        for j in trotter:
+            qc.append(check_constraint(j), x_qbits + acc_qbits + flag_qbits)
             qc.append(rx.control(2), flag_qbits + [x_qbits[j]])
-                
-            qc.x(x_qbits[j])
-            qc.append(qft, acc_qbits)
-            for i in range(n_qbits):
-                qc.append(add(ws[i], n_acc_qbits).control(1), [x_qbits[i]] + acc_qbits)
-            qc.x(x_qbits[j])
-
-            qc.append(calc_flags_gate, acc_qbits + flag_qbits)
-
-            qc.x(x_qbits[j])
-            for i in range(n_qbits):
-                qc.append(add(-ws[i], n_acc_qbits).control(1), [x_qbits[i]] + acc_qbits)
-            qc.append(qft_inv, acc_qbits)
-            qc.x(x_qbits[j])
-        for j in range(n_qbits-1, -1, -1):
-            qc.x(x_qbits[j])
-            qc.append(qft, acc_qbits)
-            for i in range(n_qbits):
-                qc.append(add(ws[i], n_acc_qbits).control(1), [x_qbits[i]] + acc_qbits)
-            qc.x(x_qbits[j])
-
-            qc.append(calc_flags_gate, acc_qbits + flag_qbits)
-
-            qc.x(x_qbits[j])
-            for i in range(n_qbits):
-                qc.append(add(-ws[i], n_acc_qbits).control(1), [x_qbits[i]] + acc_qbits)
-            qc.append(qft_inv, acc_qbits)
-            qc.x(x_qbits[j])
-                
-            qc.append(rx.control(2), flag_qbits + [x_qbits[j]])
-                
-            qc.x(x_qbits[j])
-            qc.append(qft, acc_qbits)
-            for i in range(n_qbits):
-                qc.append(add(ws[i], n_acc_qbits).control(1), [x_qbits[i]] + acc_qbits)
-            qc.x(x_qbits[j])
-
-            qc.append(calc_flags_gate, acc_qbits + flag_qbits)
-
-            qc.x(x_qbits[j])
-            for i in range(n_qbits):
-                qc.append(add(-ws[i], n_acc_qbits).control(1), [x_qbits[i]] + acc_qbits)
-            qc.append(qft_inv, acc_qbits)
-            qc.x(x_qbits[j])
+            qc.append(check_constraint(j).inverse(), x_qbits + acc_qbits + flag_qbits)
 
     return qc.to_gate()
 
@@ -158,43 +130,34 @@ def simulator_imp(t, r, m_aqft, constraint, n_qbits):
 
     a, b, ws = constraint
 
+    trotter = list(range(n_qbits)) + list(range(n_qbits-1, -1, -1))
+
     qc.append(qft, acc_qbits)
     for i in range(n_qbits):
         qc.append(add(ws[i], n_acc_qbits).control(1), [x_qbits[i]] + acc_qbits)
         
     for _ in range(r):
-        for j in range(n_qbits):
+        for j in trotter:
+            # calc neighbor
             qc.append(add(-ws[j], n_acc_qbits).control(1), [x_qbits[j]] + acc_qbits)
             qc.append(add(ws[j], n_acc_qbits).control(1, ctrl_state='0'), [x_qbits[j]] + acc_qbits)
 
             qc.append(calc_flags_gate, acc_qbits + flag_qbits)
                 
+            # remove j-th
             qc.append(add(-ws[j], n_acc_qbits).control(1, ctrl_state='0'), [x_qbits[j]] + acc_qbits)
+            # mix
             qc.append(rx.control(2), flag_qbits + [x_qbits[j]])
+            # fix constraint calc
             qc.append(add(ws[j], n_acc_qbits).control(1), [x_qbits[j]] + acc_qbits)
                 
+            # calc neighbor
             qc.append(add(-ws[j], n_acc_qbits).control(1), [x_qbits[j]] + acc_qbits)
             qc.append(add(ws[j], n_acc_qbits).control(1, ctrl_state='0'), [x_qbits[j]] + acc_qbits)
             
             qc.append(calc_flags_gate, acc_qbits + flag_qbits)
             
-            qc.append(add(ws[j], n_acc_qbits).control(1), [x_qbits[j]] + acc_qbits)
-            qc.append(add(-ws[j], n_acc_qbits).control(1, ctrl_state='0'), [x_qbits[j]] + acc_qbits)
-        for j in range(n_qbits-1, -1, -1):
-            qc.append(add(-ws[j], n_acc_qbits).control(1), [x_qbits[j]] + acc_qbits)
-            qc.append(add(ws[j], n_acc_qbits).control(1, ctrl_state='0'), [x_qbits[j]] + acc_qbits)
-
-            qc.append(calc_flags_gate, acc_qbits + flag_qbits)
-                
-            qc.append(add(-ws[j], n_acc_qbits).control(1, ctrl_state='0'), [x_qbits[j]] + acc_qbits)
-            qc.append(rx.control(2), flag_qbits + [x_qbits[j]])
-            qc.append(add(ws[j], n_acc_qbits).control(1), [x_qbits[j]] + acc_qbits)
-                
-            qc.append(add(-ws[j], n_acc_qbits).control(1), [x_qbits[j]] + acc_qbits)
-            qc.append(add(ws[j], n_acc_qbits).control(1, ctrl_state='0'), [x_qbits[j]] + acc_qbits)
-            
-            qc.append(calc_flags_gate, acc_qbits + flag_qbits)
-            
+            # back to x's
             qc.append(add(ws[j], n_acc_qbits).control(1), [x_qbits[j]] + acc_qbits)
             qc.append(add(-ws[j], n_acc_qbits).control(1, ctrl_state='0'), [x_qbits[j]] + acc_qbits)
 
