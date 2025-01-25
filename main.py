@@ -59,117 +59,144 @@ def calc_num_required_acc_qbits(constraint):
 
     return max(pos_r_qbits, neg_r_qbits)
 
-def simulator(t, r, m_aqft, constraint, n_qbits):
-    n_acc_qbits = calc_num_required_acc_qbits(constraint)
+def simulator(t, r, m_aqft, constraints, n_qbits):
+    n_acc_qbits = [calc_num_required_acc_qbits(constraint) for constraint in constraints]
 
     x_qbits = list(range(n_qbits))
-    acc_qbits = list(range(n_qbits, n_qbits + n_acc_qbits))
-    flag_qbits = list(range(n_qbits + n_acc_qbits, n_qbits + n_acc_qbits + 2))
+    acc_qbits = list(range(n_qbits, n_qbits + max(n_acc_qbits)))
+    flag_qbits = list(range(n_qbits + max(n_acc_qbits), n_qbits + max(n_acc_qbits) + 2*len(constraints)))
 
-    qc = QuantumCircuit(n_qbits + n_acc_qbits + 2, name="simulator")
+    qc = QuantumCircuit(n_qbits + max(n_acc_qbits) + 2*len(constraints), name="simulator")
 
-    qft = QFT(num_qubits=n_acc_qbits, approximation_degree=m_aqft).to_gate()
-
-    calc_flags_gate = calc_flags(m_aqft, constraint, n_acc_qbits)
+    calc_flags_gates = [calc_flags(m_aqft, constraint, n_acc_qbits[i]) for i,constraint in enumerate(constraints)]
 
     rx = RXGate(t/r)
 
-    a, b, ws = constraint
-
-    def calc_constraint(j):
-        qc = QuantumCircuit(n_qbits + n_acc_qbits)
+    def calc_constraint(ci, j):
+        qc = QuantumCircuit(n_qbits + n_acc_qbits[ci])
+        ws = constraints[ci][2]
+        qft = QFT(num_qubits=n_acc_qbits[ci], approximation_degree=m_aqft).to_gate()
 
         x_qbits = list(range(n_qbits))
-        acc_qbits = list(range(n_qbits, n_qbits + n_acc_qbits))
+        acc_qbits = list(range(n_qbits, n_qbits + n_acc_qbits[ci]))
 
         qc.x(x_qbits[j])
         qc.append(qft, acc_qbits)
         for i in range(n_qbits):
-            qc.append(add(ws[i], n_acc_qbits).control(1), [x_qbits[i]] + acc_qbits)
+            qc.append(add(ws[i], n_acc_qbits[ci]).control(1), [x_qbits[i]] + acc_qbits)
         qc.x(x_qbits[j])
 
         return qc.to_gate()
     
-    def check_constraint(j):
-        qc = QuantumCircuit(n_qbits + n_acc_qbits + 2)
+    def check_constraint(ci, j):
+        qc = QuantumCircuit(n_qbits + n_acc_qbits[ci] + 2)
 
         x_qbits = list(range(n_qbits))
-        acc_qbits = list(range(n_qbits, n_qbits + n_acc_qbits))
-        flag_qbits = list(range(n_qbits + n_acc_qbits, n_qbits + n_acc_qbits + 2))
+        acc_qbits = list(range(n_qbits, n_qbits + n_acc_qbits[ci]))
+        flag_qbits = list(range(n_qbits + n_acc_qbits[ci], n_qbits + n_acc_qbits[ci] + 2))
 
-        qc.append(calc_constraint(j), x_qbits + acc_qbits)
-        qc.append(calc_flags_gate, acc_qbits + flag_qbits)
-        qc.append(calc_constraint(j).inverse(), x_qbits + acc_qbits)
+        qc.append(calc_constraint(ci, j), x_qbits + acc_qbits)
+        qc.append(calc_flags_gates[ci], acc_qbits + flag_qbits)
+        qc.append(calc_constraint(ci, j).inverse(), x_qbits + acc_qbits)
 
         return qc.to_gate()
 
     trotter = list(range(n_qbits)) + list(range(n_qbits-1, -1, -1))
     for _ in range(r):
         for j in trotter:
-            qc.append(check_constraint(j), x_qbits + acc_qbits + flag_qbits)
-            qc.append(rx.control(2), flag_qbits + [x_qbits[j]])
-            qc.append(check_constraint(j).inverse(), x_qbits + acc_qbits + flag_qbits)
+            for ci in range(len(constraints)):
+                ci_acc_qubits = acc_qbits[:n_acc_qbits[ci]]
+                ci_flag_qbits = flag_qbits[ci*2:(ci+1)*2]
+                qc.append(check_constraint(ci, j), x_qbits + ci_acc_qubits + ci_flag_qbits)
+            qc.append(rx.control(len(flag_qbits)), flag_qbits + [x_qbits[j]])
+            for ci in range(len(constraints)):
+                ci_acc_qubits = acc_qbits[:n_acc_qbits[ci]]
+                ci_flag_qbits = flag_qbits[ci*2:(ci+1)*2]
+                qc.append(check_constraint(ci, j).inverse(), x_qbits + ci_acc_qubits + ci_flag_qbits)
 
     return qc.to_gate()
 
-def simulator_imp(t, r, m_aqft, constraint, n_qbits):
-    n_acc_qbits = calc_num_required_acc_qbits(constraint)
+def simulator_imp(t, r, m_aqft, constraints, n_qbits):
+    n_acc_qbits = [calc_num_required_acc_qbits(constraint) for constraint in constraints]
 
     x_qbits = list(range(n_qbits))
-    acc_qbits = list(range(n_qbits, n_qbits + n_acc_qbits))
-    flag_qbits = list(range(n_qbits + n_acc_qbits, n_qbits + n_acc_qbits + 2))
+    acc_qbits = list(range(n_qbits, n_qbits + sum(n_acc_qbits)))
+    flag_qbits = list(range(n_qbits + sum(n_acc_qbits), n_qbits + sum(n_acc_qbits) + 2*len(constraints)))
 
-    qc = QuantumCircuit(n_qbits + n_acc_qbits + 2, name="simulator")
+    qc = QuantumCircuit(n_qbits + sum(n_acc_qbits) + 2*len(constraints), name="simulator")
 
-    qft = QFT(num_qubits=n_acc_qbits, approximation_degree=m_aqft).to_gate()
-    qft_inv = qft.inverse()
-
-    calc_flags_gate = calc_flags(m_aqft, constraint, n_acc_qbits)
+    calc_flags_gates = [calc_flags(m_aqft, constraint, n_acc_qbits[i]) for i,constraint in enumerate(constraints)]
 
     rx = RXGate(t/r)
 
-    a, b, ws = constraint
-
     trotter = list(range(n_qbits)) + list(range(n_qbits-1, -1, -1))
 
-    qc.append(qft, acc_qbits)
-    for i in range(n_qbits):
-        qc.append(add(ws[i], n_acc_qbits).control(1), [x_qbits[i]] + acc_qbits)
+    for ci in range(len(constraints)):
+        qft = QFT(num_qubits=n_acc_qbits[ci], approximation_degree=m_aqft).to_gate()
+        qft_inv = qft.inverse()
+
+        ws = constraints[ci][2]
+        ci_acc_qubits = acc_qbits[sum(n_acc_qbits[:ci]):sum(n_acc_qbits[:ci])+n_acc_qbits[ci]]
+
+        qc.append(qft, ci_acc_qubits)
+        for i in range(n_qbits):
+            qc.append(add(ws[i], n_acc_qbits[ci]).control(1), [x_qbits[i]] + ci_acc_qubits)
         
     for _ in range(r):
         for j in trotter:
             # calc neighbor
-            qc.append(add(-ws[j], n_acc_qbits).control(1), [x_qbits[j]] + acc_qbits)
-            qc.append(add(ws[j], n_acc_qbits).control(1, ctrl_state='0'), [x_qbits[j]] + acc_qbits)
+            for ci in range(len(constraints)):
+                ws = constraints[ci][2]
+                ci_acc_qubits = acc_qbits[sum(n_acc_qbits[:ci]):sum(n_acc_qbits[:ci])+n_acc_qbits[ci]]
+                ci_flag_qubits = flag_qbits[ci*2:(ci+1)*2]
 
-            qc.append(calc_flags_gate, acc_qbits + flag_qbits)
+                qc.append(add(-ws[j], n_acc_qbits[ci]).control(1), [x_qbits[j]] + ci_acc_qubits)
+                qc.append(add(ws[j], n_acc_qbits[ci]).control(1, ctrl_state='0'), [x_qbits[j]] + ci_acc_qubits)
+
+                qc.append(calc_flags_gates[ci], ci_acc_qubits + ci_flag_qubits)
                 
-            # remove j-th
-            qc.append(add(-ws[j], n_acc_qbits).control(1, ctrl_state='0'), [x_qbits[j]] + acc_qbits)
+                # remove j-th
+                qc.append(add(-ws[j], n_acc_qbits[ci]).control(1, ctrl_state='0'), [x_qbits[j]] + ci_acc_qubits)
+            
             # mix
-            qc.append(rx.control(2), flag_qbits + [x_qbits[j]])
-            # fix constraint calc
-            qc.append(add(ws[j], n_acc_qbits).control(1), [x_qbits[j]] + acc_qbits)
-                
-            # calc neighbor
-            qc.append(add(-ws[j], n_acc_qbits).control(1), [x_qbits[j]] + acc_qbits)
-            qc.append(add(ws[j], n_acc_qbits).control(1, ctrl_state='0'), [x_qbits[j]] + acc_qbits)
+            qc.append(rx.control(len(flag_qbits)), flag_qbits + [x_qbits[j]])
             
-            qc.append(calc_flags_gate, acc_qbits + flag_qbits)
-            
-            # back to x's
-            qc.append(add(ws[j], n_acc_qbits).control(1), [x_qbits[j]] + acc_qbits)
-            qc.append(add(-ws[j], n_acc_qbits).control(1, ctrl_state='0'), [x_qbits[j]] + acc_qbits)
+            for ci in range(len(constraints)):
+                ws = constraints[ci][2]
+                ci_acc_qubits = acc_qbits[sum(n_acc_qbits[:ci]):sum(n_acc_qbits[:ci])+n_acc_qbits[ci]]
+                ci_flag_qubits = flag_qbits[ci*2:(ci+1)*2]
 
-    for i in range(len(x_qbits)):
-        qc.append(add(-ws[i], n_acc_qbits).control(1), [x_qbits[i]] + acc_qbits)
-    qc.append(qft_inv, acc_qbits)
+                # fix constraint calc
+                qc.append(add(ws[j], n_acc_qbits[ci]).control(1), [x_qbits[j]] + ci_acc_qubits)
+                    
+                # calc neighbor
+                qc.append(add(-ws[j], n_acc_qbits[ci]).control(1), [x_qbits[j]] + ci_acc_qubits)
+                qc.append(add(ws[j], n_acc_qbits[ci]).control(1, ctrl_state='0'), [x_qbits[j]] + ci_acc_qubits)
+                
+                qc.append(calc_flags_gates[ci], ci_acc_qubits + ci_flag_qubits)
+                
+                # back to x's
+                qc.append(add(ws[j], n_acc_qbits[ci]).control(1), [x_qbits[j]] + ci_acc_qubits)
+                qc.append(add(-ws[j], n_acc_qbits[ci]).control(1, ctrl_state='0'), [x_qbits[j]] + ci_acc_qubits)
+
+    for ci in range(len(constraints)):
+        qft = QFT(num_qubits=n_acc_qbits[ci], approximation_degree=m_aqft).to_gate()
+        qft_inv = qft.inverse()
+
+        ws = constraints[ci][2]
+        ci_acc_qubits = acc_qbits[sum(n_acc_qbits[:ci]):sum(n_acc_qbits[:ci])+n_acc_qbits[ci]]
+        
+        for i in range(len(x_qbits)):
+            qc.append(add(-ws[i], n_acc_qbits[ci]).control(1), [x_qbits[i]] + ci_acc_qubits)
+        qc.append(qft_inv, ci_acc_qubits)
 
     return qc.to_gate()
 
-def ideal_circuit(t, constraint, n_qbits, state):
-    constraint_func = lambda x: sum([constraint[2][i]*int(v) for i,v in enumerate(bin(x)[2:])])
-    feasible_solutions = [i for i in range(2**n_qbits) if constraint_func(i) >= constraint[0] and constraint_func(i) <= constraint[1]]
+def ideal_circuit(t, constraints, n_qbits, state):
+    def between(a, x, b):
+        return a <= x and x <= b
+    constraint_func = lambda x: all([between(constraint[0], sum([constraint[2][i]*int(v) for i,v in enumerate(bin(x)[2:].zfill(n_qbits))]), constraint[1]) for constraint in constraints])
+    feasible_solutions = [i for i in range(2**n_qbits) if constraint_func(i)]
     matrix = np.zeros((2**n_qbits, 2**n_qbits))
     for i in feasible_solutions:
         for pos in range(n_qbits):
@@ -188,35 +215,37 @@ def ideal_circuit(t, constraint, n_qbits, state):
 
     return qc
 
-def sim_circuit(t, r, m_aqft, constraint, n_qbits, state):
-    n_acc_qbits = calc_num_required_acc_qbits(constraint)
+def sim_circuit(t, r, m_aqft, constraints, n_qbits, state):
+    n_acc_qbits = [calc_num_required_acc_qbits(constraint) for constraint in constraints]
 
     x_qbits = list(range(n_qbits))
 
-    all_qbits = list(range(n_qbits + n_acc_qbits + 2))
+    all_qbits = list(range(n_qbits + max(n_acc_qbits) + 2*len(constraints)))
 
-    qc = QuantumCircuit(n_qbits + n_acc_qbits + 2)
+    qc = QuantumCircuit(n_qbits + max(n_acc_qbits) + 2*len(constraints))
     qc.append(StatePreparation(state), x_qbits)
-    qc.append(simulator(t, r, m_aqft, constraint, n_qbits), all_qbits)
+    qc.append(simulator(t, r, m_aqft, constraints, n_qbits), all_qbits)
 
     return qc
 
-def sim_imp_circuit(t, r, m_aqft, constraint, n_qbits, state):
-    n_acc_qbits = calc_num_required_acc_qbits(constraint)
+def sim_imp_circuit(t, r, m_aqft, constraints, n_qbits, state):
+    n_acc_qbits = [calc_num_required_acc_qbits(constraint) for constraint in constraints]
 
     x_qbits = list(range(n_qbits))
 
-    all_qbits = list(range(n_qbits + n_acc_qbits + 2))
+    all_qbits = list(range(n_qbits + sum(n_acc_qbits) + 2*len(constraints)))
 
-    qc = QuantumCircuit(n_qbits + n_acc_qbits + 2)
+    qc = QuantumCircuit(n_qbits + sum(n_acc_qbits) + 2*len(constraints))
     qc.append(StatePreparation(state), x_qbits)
-    qc.append(simulator_imp(t, r, m_aqft, constraint, n_qbits), all_qbits)
+    qc.append(simulator_imp(t, r, m_aqft, constraints, n_qbits), all_qbits)
 
     return qc
 
-def get_initial_state(constraint, n_qbits):
-    constraint_func = lambda x: sum([constraint[2][i]*int(v) for i,v in enumerate(bin(x)[2:])])
-    feasible_solutions = np.array([1 if constraint_func(i) >= constraint[0] and constraint_func(i) <= constraint[1] else 0 for i in range(2**n_qbits)])
+def get_initial_state(constraints, n_qbits):
+    def between(a, x, b):
+        return a <= x and x <= b
+    constraint_func = lambda x: all([between(constraint[0], sum([constraint[2][i]*int(v) for i,v in enumerate(bin(x)[2:].zfill(n_qbits))]), constraint[1]) for constraint in constraints])
+    feasible_solutions = np.array([1 if constraint_func(i) else 0 for i in range(2**n_qbits)])
 
     return feasible_solutions / np.linalg.norm(feasible_solutions)
 
@@ -290,20 +319,24 @@ if __name__ == "__main__":
     error = sys.argv[1]
     m_aqft = int(sys.argv[2])
 
-    constraint = (1, 7, [2,3,2,1])
+    c1 = (1, 6, [2,3,2,1])
+    #c2 = (1, 7, [2,3,2,1])
+    # c1 = (0, 2, [1, 1, 0])
+    # c2 = (0, 2, [1, 0, 1])
+    constraints = [c1]
     t = 3
 
     n_qbits = 4
     x_qbits = list(range(n_qbits))
 
-    r_range = list(range(4, 5))
-    p_range = [1e-6*(i+1) for i in range(2)]
+    r_range = list(range(20, 21))
+    p_range = [1e-6*(i+1) for i in range(1)]
 
-    state = get_initial_state(constraint, n_qbits)
+    state = get_initial_state(constraints, n_qbits)
 
     ideal_sim = AerSimulator()
     ideal_pass_manager = generate_preset_pass_manager(3, ideal_sim)
-    ideal_isa_circuit = ideal_pass_manager.run(ideal_circuit(t, constraint, n_qbits, state))
+    ideal_isa_circuit = ideal_pass_manager.run(ideal_circuit(t, constraints, n_qbits, state))
     ideal_dm = run_density_matrix(ideal_isa_circuit, ideal_sim)
     print("IDEAL - finished")
 
@@ -313,12 +346,12 @@ if __name__ == "__main__":
         print(f"Transpiling {r}")
 
         noisy_pass_manager = generate_preset_pass_manager(3, AerSimulator(basis_gates=BASIS_GATES_1 + BASIS_GATES_2))
-        sim_base_circuit = sim_circuit(t, r, m_aqft, constraint, n_qbits, state)
+        sim_base_circuit = sim_circuit(t, r, m_aqft, constraints, n_qbits, state)
         sim_base_circuit.save_density_matrix(qubits=x_qbits)
         sim_isa_circuit = noisy_pass_manager.run(sim_base_circuit)
         print("SIM - finished")
 
-        sim_imp_base_circuit = sim_imp_circuit(t, r, m_aqft, constraint, n_qbits, state)
+        sim_imp_base_circuit = sim_imp_circuit(t, r, m_aqft, constraints, n_qbits, state)
         sim_imp_base_circuit.save_density_matrix(qubits=x_qbits)
         sim_imp_isa_circuit = noisy_pass_manager.run(sim_imp_base_circuit)
         print("SIM_IMP - finished")
@@ -328,7 +361,7 @@ if __name__ == "__main__":
     # prepare jobs
     jobs = []
     for p in p_range:
-        noisy_sim = AerSimulator(noise_model=create_noise_model(error, p), method='density_matrix')
+        noisy_sim = AerSimulator(method='density_matrix') #AerSimulator(noise_model=create_noise_model(error, p), method='density_matrix')
 
         sim_jobs = []
         for r in r_range:
