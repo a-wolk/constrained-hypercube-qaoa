@@ -1,7 +1,7 @@
 from qiskit import QuantumCircuit
 from qiskit.transpiler.preset_passmanagers import generate_preset_pass_manager
 from qiskit_aer import AerSimulator
-from qiskit.circuit.library import StatePreparation, RXGate, HamiltonianGate, QFT
+from qiskit.circuit.library import StatePreparation, RXGate, HamiltonianGate, QFT, XGate
 from qiskit_aer.noise import (
     NoiseModel,
     depolarizing_error,
@@ -121,11 +121,11 @@ def simulator_imp(t, r, m_aqft, constraints, n_qbits):
 
     x_qbits = list(range(n_qbits))
     acc_qbits = list(range(n_qbits, n_qbits + sum(n_acc_qbits)))
-    flag_qbits = list(range(n_qbits + sum(n_acc_qbits), n_qbits + sum(n_acc_qbits) + 2*len(constraints)))
+    flag_qbits = list(range(n_qbits + sum(n_acc_qbits), n_qbits + sum(n_acc_qbits) + 2))
 
-    qc = QuantumCircuit(n_qbits + sum(n_acc_qbits) + 2*len(constraints), name="simulator")
+    sign_qubits = [acc_qbits[sum(n_acc_qbits[:ci+1])-1] for ci in range(len(constraints))]
 
-    calc_flags_gates = [calc_flags(m_aqft, constraint, n_acc_qbits[i]) for i,constraint in enumerate(constraints)]
+    qc = QuantumCircuit(n_qbits + sum(n_acc_qbits) + 2, name="simulator")
 
     rx = RXGate(t/r)
 
@@ -146,15 +146,44 @@ def simulator_imp(t, r, m_aqft, constraints, n_qbits):
         for j in trotter:
             # calc neighbor
             for ci in range(len(constraints)):
-                ws = constraints[ci][2]
+                a,b,ws = constraints[ci]
                 ci_acc_qubits = acc_qbits[sum(n_acc_qbits[:ci]):sum(n_acc_qbits[:ci])+n_acc_qbits[ci]]
-                ci_flag_qubits = flag_qbits[ci*2:(ci+1)*2]
+
+                qft = QFT(num_qubits=n_acc_qbits[ci], approximation_degree=m_aqft).to_gate()
+                qft_inv = qft.inverse()
 
                 qc.append(add(-ws[j], n_acc_qbits[ci]).control(1), [x_qbits[j]] + ci_acc_qubits)
                 qc.append(add(ws[j], n_acc_qbits[ci]).control(1, ctrl_state='0'), [x_qbits[j]] + ci_acc_qubits)
 
-                qc.append(calc_flags_gates[ci], ci_acc_qubits + ci_flag_qubits)
+                qc.append(add(-(b+1), n_acc_qbits[ci]), ci_acc_qubits)
+                qc.append(qft_inv, ci_acc_qubits)
                 
+            qc.append(XGate().control(len(constraints)), sign_qubits + [flag_qbits[0]])
+
+            for ci in range(len(constraints)):
+                a,b,ws = constraints[ci]
+                ci_acc_qubits = acc_qbits[sum(n_acc_qbits[:ci]):sum(n_acc_qbits[:ci])+n_acc_qbits[ci]]
+
+                qft = QFT(num_qubits=n_acc_qbits[ci], approximation_degree=m_aqft).to_gate()
+                qft_inv = qft.inverse()
+                
+                qc.append(qft, ci_acc_qubits)
+                qc.append(add((b+1)-a, n_acc_qbits[ci]), ci_acc_qubits)
+
+                qc.append(qft_inv, ci_acc_qubits)
+
+            qc.append(XGate().control(len(constraints), ctrl_state='0'*len(constraints)), sign_qubits + [flag_qbits[1]])
+
+            for ci in range(len(constraints)):
+                a,b,ws = constraints[ci]
+                ci_acc_qubits = acc_qbits[sum(n_acc_qbits[:ci]):sum(n_acc_qbits[:ci])+n_acc_qbits[ci]]
+
+                qft = QFT(num_qubits=n_acc_qbits[ci], approximation_degree=m_aqft).to_gate()
+                qft_inv = qft.inverse()
+
+                qc.append(qft, ci_acc_qubits)
+                qc.append(add(a, n_acc_qbits[ci]), ci_acc_qubits)
+
                 # remove j-th
                 qc.append(add(-ws[j], n_acc_qbits[ci]).control(1, ctrl_state='0'), [x_qbits[j]] + ci_acc_qubits)
             
@@ -173,7 +202,34 @@ def simulator_imp(t, r, m_aqft, constraints, n_qbits):
                 qc.append(add(-ws[j], n_acc_qbits[ci]).control(1), [x_qbits[j]] + ci_acc_qubits)
                 qc.append(add(ws[j], n_acc_qbits[ci]).control(1, ctrl_state='0'), [x_qbits[j]] + ci_acc_qubits)
                 
-                qc.append(calc_flags_gates[ci], ci_acc_qubits + ci_flag_qubits)
+                qc.append(add(-(b+1), n_acc_qbits[ci]), ci_acc_qubits)
+                qc.append(qft_inv, ci_acc_qubits)
+                
+            qc.append(XGate().control(len(constraints)), sign_qubits + [flag_qbits[0]])
+
+            for ci in range(len(constraints)):
+                a,b,ws = constraints[ci]
+                ci_acc_qubits = acc_qbits[sum(n_acc_qbits[:ci]):sum(n_acc_qbits[:ci])+n_acc_qbits[ci]]
+
+                qft = QFT(num_qubits=n_acc_qbits[ci], approximation_degree=m_aqft).to_gate()
+                qft_inv = qft.inverse()
+                
+                qc.append(qft, ci_acc_qubits)
+                qc.append(add((b+1)-a, n_acc_qbits[ci]), ci_acc_qubits)
+
+                qc.append(qft_inv, ci_acc_qubits)
+
+            qc.append(XGate().control(len(constraints), ctrl_state='0'*len(constraints)), sign_qubits + [flag_qbits[1]])
+
+            for ci in range(len(constraints)):
+                a,b,ws = constraints[ci]
+                ci_acc_qubits = acc_qbits[sum(n_acc_qbits[:ci]):sum(n_acc_qbits[:ci])+n_acc_qbits[ci]]
+
+                qft = QFT(num_qubits=n_acc_qbits[ci], approximation_degree=m_aqft).to_gate()
+                qft_inv = qft.inverse()
+
+                qc.append(qft, ci_acc_qubits)
+                qc.append(add(a, n_acc_qbits[ci]), ci_acc_qubits)
                 
                 # back to x's
                 qc.append(add(ws[j], n_acc_qbits[ci]).control(1), [x_qbits[j]] + ci_acc_qubits)
@@ -233,9 +289,9 @@ def sim_imp_circuit(t, r, m_aqft, constraints, n_qbits, state):
 
     x_qbits = list(range(n_qbits))
 
-    all_qbits = list(range(n_qbits + sum(n_acc_qbits) + 2*len(constraints)))
+    all_qbits = list(range(n_qbits + sum(n_acc_qbits) + 2))
 
-    qc = QuantumCircuit(n_qbits + sum(n_acc_qbits) + 2*len(constraints))
+    qc = QuantumCircuit(n_qbits + sum(n_acc_qbits) + 2)
     qc.append(StatePreparation(state), x_qbits)
     qc.append(simulator_imp(t, r, m_aqft, constraints, n_qbits), all_qbits)
 
@@ -319,18 +375,18 @@ if __name__ == "__main__":
     error = sys.argv[1]
     m_aqft = int(sys.argv[2])
 
-    c1 = (1, 6, [2,3,2,1])
+    #c1 = (1, 6, [2,3,2,1])
     #c2 = (1, 7, [2,3,2,1])
-    # c1 = (0, 2, [1, 1, 0])
-    # c2 = (0, 2, [1, 0, 1])
-    constraints = [c1]
+    c1 = (0, 2, [1, 1, 1])
+    c2 = (0, 4, [2, 1, 1])
+    constraints = [c1, c2]
     t = 3
 
-    n_qbits = 4
+    n_qbits = 3
     x_qbits = list(range(n_qbits))
 
-    r_range = list(range(20, 21))
-    p_range = [1e-6*(i+1) for i in range(1)]
+    r_range = list(range(3,9))
+    p_range = [1e-6*(i+1) for i in range(20)]
 
     state = get_initial_state(constraints, n_qbits)
 
@@ -361,7 +417,7 @@ if __name__ == "__main__":
     # prepare jobs
     jobs = []
     for p in p_range:
-        noisy_sim = AerSimulator(method='density_matrix') #AerSimulator(noise_model=create_noise_model(error, p), method='density_matrix')
+        noisy_sim = AerSimulator(noise_model=create_noise_model(error, p), method='density_matrix')
 
         sim_jobs = []
         for r in r_range:
