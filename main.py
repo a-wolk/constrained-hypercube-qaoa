@@ -371,6 +371,9 @@ def worker_fn(sim, circuit, metadata):
     print(f"Finished {metadata}")
     return (metadata, result)
 
+def metadata_key(metadata):
+    return f"{metadata["name"]}-{metadata["p"]}-{metadata["r"]}"
+
 if __name__ == "__main__":
     error = sys.argv[1]
     m_aqft = int(sys.argv[2])
@@ -428,6 +431,14 @@ if __name__ == "__main__":
     gates = {r: {"sim": circuits["sim"].count_ops(), "sim_imp": circuits["sim_imp"].count_ops()} for r,circuits in base_circuits.items()}
 
     results = []
+    already_executed = set()
+    try:
+        results = np.load(f"results_{error}_{m_aqft}.npy", allow_pickle=True).item()["results"]
+        for result in results:
+            already_executed.add(metadata_key(result["metadata"]))
+    except Exception as e:
+        print(e)
+
     def done_callback(future):
         metadata, result = future.result()
         results.append({"metadata": metadata, "results": result})
@@ -441,10 +452,16 @@ if __name__ == "__main__":
         print(f"Saving results {len(results)}")
         np.save(f"results_{error}_{m_aqft}.npy", data)
 
+    
+
     # execute jobs
     executor = MPIPoolExecutor()
     for sim,sim_jobs in jobs:
         for metadata,circuit in sim_jobs:
+            if metadata_key(metadata) in already_executed:
+                print(f"Skipped {metadata}")
+                continue
+
             future = executor.submit(worker_fn, sim, circuit, metadata)
             future.add_done_callback(done_callback)
 
