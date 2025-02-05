@@ -3,12 +3,13 @@ import sys
 import subprocess
 import itertools
 from dataclasses import dataclass
+import re
 
 TIME_ESTIMATE_MULTIPLIER = 1.2
 
 @dataclass
 class TaskData:
-    task_set_name: str
+    task_id: str
     noise: str
     noise_params: list[float]
     constraints: list[dict]
@@ -19,8 +20,9 @@ class TaskData:
     time_per_iteration: int
 
 class TaskExecutor:
-    def __init__(self):
+    def __init__(self, selected_tasks):
         self.tasks = []
+        self.selected_tasks = selected_tasks
 
     def _create_task(self, task_data):
         noise_params = list(map(str, task_data.noise_params))
@@ -29,7 +31,7 @@ class TaskExecutor:
         for constraint in task_data.constraints:
             constraints.append("-constraint")
             ws = list(map(str, constraint["ws"]))
-            constraints.append(f"{constraint["a"]},{constraint["b"]},{",".join(ws)}")
+            constraints.append(f"{constraint['a']},{constraint['b']},{','.join(ws)}")
 
         cmd = ["python", "main.py", task_data.noise]
         cmd += constraints
@@ -39,12 +41,18 @@ class TaskExecutor:
         cmd += ["-nQubits", str(task_data.n_qubits)]
         cmd += ["-t", str(task_data.t)]
         cmd += ["--runOriginal", "--runImproved"]
-        cmd += ["-output", f"out_{task_data.task_set_name}_{len(self.tasks)}"]
+        cmd += ["-output", f"out_{task_data.task_id}"]
 
         return cmd
 
     def __create_tasks(self, task_set_definition):
         task_set_name = task_set_definition["name"]
+
+        if task_set_name not in self.selected_tasks:
+            return
+        
+        selected_tasks_range_begin,selected_tasks_range_end = self.selected_tasks[task_set_name]
+
         time_per_iteration = task_set_definition["time_per_iteration"]
         time_per_iteration = sum(time_per_iteration.values())
 
@@ -57,9 +65,14 @@ class TaskExecutor:
         rs = task_set_definition["r"]
         m_aqfts = task_set_definition["m_aqft"]
 
-        for noise_params,r,m_aqft in itertools.product(noise_params_list, rs, m_aqfts):
+        for i,(noise_params,r,m_aqft) in enumerate(itertools.product(noise_params_list, rs, m_aqfts)):
+            if selected_tasks_range_begin is not None and i < selected_tasks_range_begin:
+                continue
+            if selected_tasks_range_end is not None and i >= selected_tasks_range_end:
+                return
+
             task_data = TaskData(
-                task_set_name=task_set_name,
+                task_id=f"{task_set_name}-{i}",
                 noise=noise,
                 noise_params=noise_params,
                 constraints=constraints,
@@ -80,8 +93,8 @@ class TaskExecutor:
         raise NotImplementedError()
     
 class SubprocessTaskExecutor(TaskExecutor):
-    def __init__(self):
-        super().__init__()
+    def __init__(self, selected_tasks):
+        super().__init__(selected_tasks)
 
     def run(self):
         processes = []
@@ -93,10 +106,11 @@ class SubprocessTaskExecutor(TaskExecutor):
             process.wait()
 
 class SlurmTaskExecutor(TaskExecutor):
-    def __init__(self, grant_name, partition):
-        super().__init__()
+    def __init__(self, grant_name, partition, slurm_base_script, selected_tasks):
+        super().__init__(selected_tasks)
         self.grant_name = grant_name
         self.partition = partition
+        self.slurm_base_script = slurm_base_script
 
     def __estimate_time(self, task_data):
         estimated_time = task_data.time_per_iteration * task_data.r * TIME_ESTIMATE_MULTIPLIER
@@ -104,36 +118,57 @@ class SlurmTaskExecutor(TaskExecutor):
         hours = int(estimated_time // 3600)
         minutes = int(estimated_time // 60) - (60 * hours)
 
-        return f"{hours}:{minutes:2}:00"
+        return f"{hours}:{str(minutes).zfill(2)}:00"
 
     def _create_task(self, task_data):
         task_cmd = super()._create_task(task_data)
 
+        slurm_script = self.slurm_base_script
+        slurm_script += "\n"
+        slurm_script += " ".join(task_cmd)
+        slurm_script += "\n"
+
         estimated_time = self.__estimate_time(task_data)
 
         slurm_cmd = ["sbatch"]
-        slurm_cmd += ["-J", f"{task_data.task_set_name}-{len(self.tasks)}"]
-        slurm_cmd += ["-N", 1]
+        slurm_cmd += ["-J", f"{task_data.task_id}"]
+        slurm_cmd += ["-N", "1"]
         slurm_cmd += ["--ntasks-per-node=1"]
         slurm_cmd += [f"--time={estimated_time}"]
         slurm_cmd += ["-A", self.grant_name]
         slurm_cmd += ["-p", self.partition]
-        slurm_cmd += [f"--output=\"output_{task_data.task_set_name}_{len(self.tasks)}.out\""]
-        slurm_cmd += [f"--error=\"error_{task_data.task_set_name}_{len(self.tasks)}.err\""]
-        
-        slurm_cmd += task_cmd
+        slurm_cmd += [f"--output=output_{task_data.task_id}.out"]
+        slurm_cmd += [f"--error=error_{task_data.task_id}.err"]
 
-        return slurm_cmd
+        return (slurm_script, slurm_cmd)
 
     def run(self):
-        for task in self.tasks:
-            subprocess.run(task)
+        for slurm_script,slurm_cmd in self.tasks:
+            subprocess.run(slurm_cmd, input=slurm_script, encoding='ascii')
+
+def parse_selected_tasks_params(params):
+    param_format = r"(\w+)(:(\d+)?-(\d+)?)?"
+    param_format = re.compile(param_format)
+
+    selected_tasks = {}
+    for param in params:
+        groups = param_format.match(param).groups()
+        task_set_name = groups[0]
+        range_begin = int(groups[2]) if groups[2] is not None else None
+        range_end = int(groups[3]) if groups[3] is not None else None
+
+        selected_tasks[task_set_name] = (range_begin, range_end)
+
+    return selected_tasks
 
 def create_executor(name, params):
     if name == "subprocess":
-        return SubprocessTaskExecutor()
+        return SubprocessTaskExecutor(parse_selected_tasks_params(params))
     elif name == "slurm":
-        return SlurmTaskExecutor(params[0], params[1])
+        slurm_base_script = params[2]
+        with open(slurm_base_script, "r") as f:
+            slurm_base_script = f.read()
+        return SlurmTaskExecutor(params[0], params[1], slurm_base_script, parse_selected_tasks_params(params[3:]))
     else:
         return None
 
