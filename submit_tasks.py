@@ -40,7 +40,8 @@ class TaskExecutor:
         cmd += ["-mAQFT", str(task_data.m_aqft)]
         cmd += ["-nQubits", str(task_data.n_qubits)]
         cmd += ["-t", str(task_data.t)]
-        cmd += ["--runOriginal", "--runImproved"]
+        cmd += ["-run", "original"]
+        cmd += ["-run", "modified"]
         cmd += ["-output", f"out_{task_data.task_id}"]
 
         return cmd

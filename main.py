@@ -17,6 +17,7 @@ BASIS_GATES_1 = ["id", "rz", "sx", "x"]
 BASIS_GATES_2 = ["ecr"]
 BASIS_GATES   = BASIS_GATES_1 + BASIS_GATES_2 + SIM_GATES
 
+CIRCUITS = ["original", "modified"]
 DEBUG = None #init with cli argument
 
 def add(k, n_qbits):
@@ -81,7 +82,7 @@ def save_statevector_wrapped(qc, func_before, func_after, label):
     save_statevector(qc, label)
     func_after(qc)
 
-def simulator(t, r, m_aqft, constraints, n_qbits):
+def simulator_original(t, r, m_aqft, constraints, n_qbits):
     n_acc_qbits = [calc_num_required_acc_qbits(constraint) for constraint in constraints]
 
     x_qbits = list(range(n_qbits))
@@ -138,7 +139,7 @@ def simulator(t, r, m_aqft, constraints, n_qbits):
 
     return qc.to_gate()
 
-def simulator_imp(t, r, m_aqft, constraints, n_qbits):
+def simulator_modified(t, r, m_aqft, constraints, n_qbits):
     n_acc_qbits = [calc_num_required_acc_qbits(constraint) for constraint in constraints]
 
     x_qbits = list(range(n_qbits))
@@ -326,7 +327,7 @@ def ideal_circuit(t, constraints, n_qbits, state):
 
     return qc
 
-def sim_circuit(t, r, m_aqft, constraints, n_qbits, state):
+def sim_original_circuit(t, r, m_aqft, constraints, n_qbits, state):
     n_acc_qbits = [calc_num_required_acc_qbits(constraint) for constraint in constraints]
 
     x_qbits = list(range(n_qbits))
@@ -335,11 +336,11 @@ def sim_circuit(t, r, m_aqft, constraints, n_qbits, state):
 
     qc = QuantumCircuit(n_qbits + max(n_acc_qbits) + 2*len(constraints))
     qc.append(StatePreparation(state), x_qbits)
-    qc.append(simulator(t, r, m_aqft, constraints, n_qbits), all_qbits)
+    qc.append(simulator_original(t, r, m_aqft, constraints, n_qbits), all_qbits)
 
     return qc
 
-def sim_imp_circuit(t, r, m_aqft, constraints, n_qbits, state):
+def sim_modified_circuit(t, r, m_aqft, constraints, n_qbits, state):
     n_acc_qbits = [calc_num_required_acc_qbits(constraint) for constraint in constraints]
 
     x_qbits = list(range(n_qbits))
@@ -348,7 +349,7 @@ def sim_imp_circuit(t, r, m_aqft, constraints, n_qbits, state):
 
     qc = QuantumCircuit(n_qbits + sum(n_acc_qbits) + 2)
     qc.append(StatePreparation(state), x_qbits)
-    qc.append(simulator_imp(t, r, m_aqft, constraints, n_qbits), all_qbits)
+    qc.append(simulator_modified(t, r, m_aqft, constraints, n_qbits), all_qbits)
 
     return qc
 
@@ -431,6 +432,13 @@ def create_noise_model(error, *params):
     else:
         raise Exception(f"No such noise model: {error}")
 
+def prepare_circuit(name, pass_manager, qubits, circuit_fn, *params):
+    circuit = circuit_fn(*params)
+    circuit.save_density_matrix(qubits=qubits)
+    isa_circuit = pass_manager.run(circuit)
+    isa_circuit.name = name
+    return isa_circuit   
+
 def run_density_matrix(circuit, simulator):
     result = simulator.run(circuit).result()
     return result.data(0)['density_matrix']
@@ -460,12 +468,11 @@ def arg_parser():
 
     parser.add_argument("-simMethod", help="Simulation method", choices=["statevector", "density_matrix"], type=str, default="density_matrix")
 
-    parser.add_argument("--runOriginal", help="Run simulation of the original circuit", action='store_true')
-    parser.add_argument("--runImproved", help="Run simulation of the improved circuit", action='store_true')
+    parser.add_argument("-run", help="Circuits to run", type=str, action="append")
 
     parser.add_argument("-output", help="Output filename", type=str, default="sim")
 
-    parser.add_argument("--debug", help="Collect debug information", action='store_true')
+    parser.add_argument("--debug", help="Collect debug information", action="store_true")
 
     return parser
 
@@ -485,14 +492,14 @@ if __name__ == "__main__":
     constraints = args.constraint
 
     simMethod = args.simMethod
-    runOriginal = args.runOriginal
-    runImproved = args.runImproved
+    selected_circuits = args.run
 
     OUTPUT_NAME = args.output
 
     DEBUG = args.debug
 
-    if not runImproved and not runOriginal:
+    selected_circuits = set(selected_circuits) & set(CIRCUITS)
+    if len(selected_circuits) == 0:
         exit(0)
 
     x_qbits = list(range(n_qbits))
@@ -509,46 +516,33 @@ if __name__ == "__main__":
     print(f"Transpiling")
 
     noisy_pass_manager = generate_preset_pass_manager(3, AerSimulator(basis_gates=BASIS_GATES_1 + BASIS_GATES_2))
+    for name in selected_circuits:
+        base_circuits[name] = prepare_circuit(name, noisy_pass_manager, x_qbits, eval(f"sim_{name}_circuit"), t, r, m_aqft, constraints, n_qbits, state)
+        print(f"{name} - finished")
 
-    if runOriginal:
-        sim_base_circuit = sim_circuit(t, r, m_aqft, constraints, n_qbits, state)
-        sim_base_circuit.save_density_matrix(qubits=x_qbits)
-        sim_isa_circuit = noisy_pass_manager.run(sim_base_circuit)
-        base_circuits["sim"] = sim_isa_circuit
-        print("SIM - finished")
-
-    if runImproved:
-        sim_imp_base_circuit = sim_imp_circuit(t, r, m_aqft, constraints, n_qbits, state)
-        sim_imp_base_circuit.save_density_matrix(qubits=x_qbits)
-        sim_imp_isa_circuit = noisy_pass_manager.run(sim_imp_base_circuit)
-        base_circuits["sim_imp"] = sim_imp_isa_circuit
-        print("SIM_IMP - finished")
-
-    # prepare jobs
+    metadata = {}
     jobs = []
     noisy_sim = AerSimulator(noise_model=create_noise_model(noise, *noiseParams), method=simMethod)
-    if runOriginal:
-        jobs.append(({"name": "sim", "noise": noise, "noiseParams": noiseParams, "r": r, "maqft": m_aqft}, base_circuits["sim"]))
-    if runImproved:
-        jobs.append(({"name": "sim_imp", "noise": noise, "noiseParams": noiseParams, "r": r, "maqft": m_aqft}, base_circuits["sim_imp"]))
+    for name in selected_circuits:
+        gates = base_circuits[name].count_ops()
+        size = base_circuits[name].size()
+        depth = base_circuits[name].depth()
+        width = base_circuits[name].width()
+        metadata[name] = {"name": name, "noise": noise, "noiseParams": noiseParams, "r": r, "maqft": m_aqft, "gates": gates, "size": size, "depth": depth, "width": width}
+        jobs.append(base_circuits[name])
 
-    results = []
-    for metadata,circuit in jobs:
-        print(f"Started {metadata}")
-        result = noisy_sim.run(circuit).result()
-        print(f"Finished {metadata}")
-
-        gates = circuit.count_ops()
-        size = circuit.size()
-        depth = circuit.depth()
-        width = circuit.width()
-
-        results.append({"metadata": metadata, "results": result, "gates": gates, "size": size, "depth": depth, "width": width})
+    print("Starting")
+    results = noisy_sim.run(jobs).result().to_dict()["results"]
+    print("Finished")
 
     data = {
         "ideal_dm": ideal_dm,
-        "results": results
+        "metadata": metadata,
+        "results": {}
     }
+    for result in results:
+        name = result["header"]["name"]
+        data["results"][name] = result
 
-    print(f"Saving results {len(results)}")
+    print("Saving results")
     np.save(f"{OUTPUT_NAME}.npy", data)
