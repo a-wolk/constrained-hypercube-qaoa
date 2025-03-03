@@ -85,7 +85,7 @@ def save_statevector_wrapped(qc, func_before, func_after, label):
 def simulator_original(t, r, m_aqft, constraints, n_qbits):
     n_acc_qbits = [calc_num_required_acc_qbits(constraint) for constraint in constraints]
 
-    x_qbits = list(range(n_qbits))
+    x_qbits = list(range(n_qbits))[::-1]
     acc_qbits = list(range(n_qbits, n_qbits + max(n_acc_qbits)))
     flag_qbits = list(range(n_qbits + max(n_acc_qbits), n_qbits + max(n_acc_qbits) + 2*len(constraints)))
 
@@ -142,7 +142,7 @@ def simulator_original(t, r, m_aqft, constraints, n_qbits):
 def simulator_modified(t, r, m_aqft, constraints, n_qbits):
     n_acc_qbits = [calc_num_required_acc_qbits(constraint) for constraint in constraints]
 
-    x_qbits = list(range(n_qbits))
+    x_qbits = list(range(n_qbits))[::-1]
     acc_qbits = list(range(n_qbits, n_qbits + sum(n_acc_qbits)))
     flag_qbits = list(range(n_qbits + sum(n_acc_qbits), n_qbits + sum(n_acc_qbits) + 2))
 
@@ -157,14 +157,14 @@ def simulator_modified(t, r, m_aqft, constraints, n_qbits):
     def save_qft_sv_before(qc):
         for ci in range(len(constraints)):
             ci_acc_qubits = acc_qbits[sum(n_acc_qbits[:ci]):sum(n_acc_qbits[:ci+1])]
-            qft = QFT(num_qubits=n_acc_qbits[ci], approximation_degree=m_aqft).to_gate()
+            qft = QFT(num_qubits=n_acc_qbits[ci]).to_gate()
 
             qc.append(qft.inverse(), ci_acc_qubits)
 
     def save_qft_sv_after(qc):
         for ci in range(len(constraints)):
             ci_acc_qubits = acc_qbits[sum(n_acc_qbits[:ci]):sum(n_acc_qbits[:ci+1])]
-            qft = QFT(num_qubits=n_acc_qbits[ci], approximation_degree=m_aqft).to_gate()
+            qft = QFT(num_qubits=n_acc_qbits[ci]).to_gate()
 
             qc.append(qft, ci_acc_qubits)
 
@@ -174,7 +174,6 @@ def simulator_modified(t, r, m_aqft, constraints, n_qbits):
     save_sv('init')
     for ci in range(len(constraints)):
         qft = QFT(num_qubits=n_acc_qbits[ci], approximation_degree=m_aqft).to_gate()
-        qft_inv = qft.inverse()
 
         ws = constraints[ci][2]
         ci_acc_qubits = acc_qbits[sum(n_acc_qbits[:ci]):sum(n_acc_qbits[:ci+1])]
@@ -225,7 +224,6 @@ def simulator_modified(t, r, m_aqft, constraints, n_qbits):
                 ci_acc_qubits = acc_qbits[sum(n_acc_qbits[:ci]):sum(n_acc_qbits[:ci+1])]
 
                 qft = QFT(num_qubits=n_acc_qbits[ci], approximation_degree=m_aqft).to_gate()
-                qft_inv = qft.inverse()
 
                 qc.append(qft, ci_acc_qubits)
                 qc.append(add(a, n_acc_qbits[ci]), ci_acc_qubits)
@@ -280,7 +278,6 @@ def simulator_modified(t, r, m_aqft, constraints, n_qbits):
                 ci_acc_qubits = acc_qbits[sum(n_acc_qbits[:ci]):sum(n_acc_qbits[:ci+1])]
 
                 qft = QFT(num_qubits=n_acc_qbits[ci], approximation_degree=m_aqft).to_gate()
-                qft_inv = qft.inverse()
 
                 qc.append(qft, ci_acc_qubits)
                 qc.append(add(a, n_acc_qbits[ci]), ci_acc_qubits)
