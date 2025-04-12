@@ -87,9 +87,10 @@ def simulator_original(t, r, m_aqft, constraints, n_qbits):
 
     x_qbits = list(range(n_qbits))[::-1]
     acc_qbits = list(range(n_qbits, n_qbits + max(n_acc_qbits)))
-    flag_qbits = list(range(n_qbits + max(n_acc_qbits), n_qbits + max(n_acc_qbits) + 2*len(constraints)))
+    flag_qbits = list(range(n_qbits + max(n_acc_qbits), n_qbits + max(n_acc_qbits) + len(constraints)))
+    flag_ancilla_qbits = list(range(n_qbits + max(n_acc_qbits) + len(constraints), n_qbits + max(n_acc_qbits) + len(constraints) + 2))
 
-    qc = QuantumCircuit(n_qbits + max(n_acc_qbits) + 2*len(constraints), name="simulator")
+    qc = QuantumCircuit(n_qbits + max(n_acc_qbits) + len(constraints) + 2, name="simulator")
 
     calc_flags_gates = [calc_flags(m_aqft, constraint, n_acc_qbits[i]) for i,constraint in enumerate(constraints)]
 
@@ -112,14 +113,17 @@ def simulator_original(t, r, m_aqft, constraints, n_qbits):
         return qc.to_gate()
     
     def check_constraint(ci, j):
-        qc = QuantumCircuit(n_qbits + n_acc_qbits[ci] + 2)
+        qc = QuantumCircuit(n_qbits + n_acc_qbits[ci] + 1 + 2)
 
         x_qbits = list(range(n_qbits))
         acc_qbits = list(range(n_qbits, n_qbits + n_acc_qbits[ci]))
-        flag_qbits = list(range(n_qbits + n_acc_qbits[ci], n_qbits + n_acc_qbits[ci] + 2))
+        flag_qbit = list(range(n_qbits + n_acc_qbits[ci], n_qbits + n_acc_qbits[ci] + 1))
+        ancilla_qbits = list(range(n_qbits + n_acc_qbits[ci] + 1, n_qbits + n_acc_qbits[ci] + 1 + 2))
 
         qc.append(calc_constraint(ci, j), x_qbits + acc_qbits)
-        qc.append(calc_flags_gates[ci], acc_qbits + flag_qbits)
+        qc.append(calc_flags_gates[ci], acc_qbits + ancilla_qbits)
+        qc.ccx(ancilla_qbits[0], ancilla_qbits[1], flag_qbit)
+        qc.append(calc_flags_gates[ci], acc_qbits + ancilla_qbits)
         qc.append(calc_constraint(ci, j).inverse(), x_qbits + acc_qbits)
 
         return qc.to_gate()
@@ -129,13 +133,13 @@ def simulator_original(t, r, m_aqft, constraints, n_qbits):
         for j in trotter:
             for ci in range(len(constraints)):
                 ci_acc_qubits = acc_qbits[:n_acc_qbits[ci]]
-                ci_flag_qbits = flag_qbits[ci*2:(ci+1)*2]
-                qc.append(check_constraint(ci, j), x_qbits + ci_acc_qubits + ci_flag_qbits)
+                ci_flag_qbit = flag_qbits[ci:ci+1]
+                qc.append(check_constraint(ci, j), x_qbits + ci_acc_qubits + ci_flag_qbit + flag_ancilla_qbits)
             qc.append(rx.control(len(flag_qbits)), flag_qbits + [x_qbits[j]])
             for ci in range(len(constraints)):
                 ci_acc_qubits = acc_qbits[:n_acc_qbits[ci]]
-                ci_flag_qbits = flag_qbits[ci*2:(ci+1)*2]
-                qc.append(check_constraint(ci, j).inverse(), x_qbits + ci_acc_qubits + ci_flag_qbits)
+                ci_flag_qbit = flag_qbits[ci:ci+1]
+                qc.append(check_constraint(ci, j).inverse(), x_qbits + ci_acc_qubits + ci_flag_qbit + flag_ancilla_qbits)
 
     return qc.to_gate()
 
@@ -329,9 +333,9 @@ def sim_original_circuit(t, r, m_aqft, constraints, n_qbits, state):
 
     x_qbits = list(range(n_qbits))
 
-    all_qbits = list(range(n_qbits + max(n_acc_qbits) + 2*len(constraints)))
+    all_qbits = list(range(n_qbits + max(n_acc_qbits) + len(constraints) + 2))
 
-    qc = QuantumCircuit(n_qbits + max(n_acc_qbits) + 2*len(constraints))
+    qc = QuantumCircuit(n_qbits + max(n_acc_qbits) + len(constraints) + 2)
     qc.append(StatePreparation(state), x_qbits)
     qc.append(simulator_original(t, r, m_aqft, constraints, n_qbits), all_qbits)
 
