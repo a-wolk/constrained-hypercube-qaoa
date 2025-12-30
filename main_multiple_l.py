@@ -17,7 +17,7 @@ BASIS_GATES_1 = ["id", "rz", "sx", "x"]
 BASIS_GATES_2 = ["ecr"]
 BASIS_GATES   = BASIS_GATES_1 + BASIS_GATES_2 + SIM_GATES
 
-CIRCUITS = ["standard", "modified"]
+CIRCUITS = ["standard_par", "standard_seq", "modified"]
 DEBUG = None #init with cli argument
 
 def calc_num_required_acc_qbits(constraint):
@@ -61,11 +61,10 @@ def Lm_j(constraint, j, ly_nq):
 def C(constraint, y_nq, ly_nq):
     a,b,_ = constraint
 
-    qc = QuantumCircuit(y_nq + ly_nq + 3, name="C")
+    qc = QuantumCircuit(y_nq + ly_nq + 2, name="C")
     ys = list(range(y_nq))
-    flag = list(range(y_nq, y_nq + 1))
-    lys = list(range(y_nq + 1, y_nq + 1 + ly_nq))
-    ancilla = list(range(y_nq + 1 + ly_nq, y_nq + 1 + ly_nq + 2))
+    flag = list(range(y_nq, y_nq + 2))
+    lys = list(range(y_nq + 2, y_nq + 2 + ly_nq))
 
     qft = QFT(num_qubits=ly_nq).to_gate()
     qft_inv = qft.inverse()
@@ -73,26 +72,29 @@ def C(constraint, y_nq, ly_nq):
     qc.append(add(-(b+1), ly_nq), lys)
     qc.append(qft_inv, lys)
 
-    qc.cx(lys[ly_nq-1], ancilla[0])
+    qc.cx(lys[ly_nq-1], flag[0])
 
     qc.append(qft, lys)
     qc.append(add((b+1)-a, ly_nq), lys)
     qc.append(qft_inv, lys)
     
-    qc.cx(lys[ly_nq-1], ancilla[1], ctrl_state='0')
-
-    qc.mcx(ancilla, flag[0], ctrl_state='11')
-
-    qc.cx(lys[ly_nq-1], ancilla[1], ctrl_state='0')
+    qc.cx(lys[ly_nq-1], flag[1], ctrl_state='0')
 
     qc.append(qft, lys)
-    qc.append(add(a-(b+1), ly_nq), lys)
-    qc.append(qft_inv, lys)
+    qc.append(add(a, ly_nq), lys)
+
+    # qc.mcx(ancilla, flag[0], ctrl_state='11')
+
+    # qc.cx(lys[ly_nq-1], ancilla[1], ctrl_state='0')
+
+    # qc.append(qft, lys)
+    # qc.append(add(a-(b+1), ly_nq), lys)
+    # qc.append(qft_inv, lys)
     
-    qc.cx(lys[ly_nq-1], ancilla[0])
+    # qc.cx(lys[ly_nq-1], ancilla[0])
 
-    qc.append(qft, lys)
-    qc.append(add(b+1, ly_nq), lys)
+    # qc.append(qft, lys)
+    # qc.append(add(b+1, ly_nq), lys)
 
     return qc.to_gate()
 
@@ -112,52 +114,51 @@ def L(constraint, y_nq, ly_nq):
     return qc.to_gate()
 
 def V(constraint, y_nq, ly_nq):
-    qc = QuantumCircuit(y_nq + 1 + ly_nq + 2, name="V")
+    qc = QuantumCircuit(y_nq + 2 + ly_nq, name="V")
     ys = list(range(y_nq))
-    flag = list(range(y_nq, y_nq + 1))
-    lys = list(range(y_nq + 1, y_nq + 1 + ly_nq))
-    ancilla = list(range(y_nq + 1 + ly_nq, y_nq + 1 + ly_nq + 2))
+    flag = list(range(y_nq, y_nq + 2))
+    lys = list(range(y_nq + 2, y_nq + 2 + ly_nq))
 
     qc.append(L(constraint, y_nq, ly_nq), ys + lys)
-    qc.append(C(constraint, y_nq, ly_nq), ys + flag + lys + ancilla)
+    qc.append(C(constraint, y_nq, ly_nq), ys + flag + lys)
     qc.append(L(constraint, y_nq, ly_nq).inverse(), ys + lys)
 
     return qc.to_gate()
 
-def N_j(constraints, j, y_nq, ly_nqs):
-    qc = QuantumCircuit(y_nq + len(constraints) + max(ly_nqs) + 2, name="N_j")
+def N_j_seq(constraints, j, y_nq, ly_nqs):
+    qc = QuantumCircuit(y_nq + 2*len(constraints) + max(ly_nqs), name="N_j_seq")
     ys = list(range(y_nq))
-    flag = list(range(y_nq, y_nq + len(constraints)))
-    ly = list(range(y_nq + len(constraints), y_nq + len(constraints) + max(ly_nqs)))
-    ancilla = list(range(y_nq + len(constraints) + max(ly_nqs), y_nq + len(constraints) + max(ly_nqs) + 2))
+    flag = list(range(y_nq, y_nq + 2*len(constraints)))
+    ly = list(range(y_nq + 2*len(constraints), y_nq + 2*len(constraints) + max(ly_nqs)))
 
     qc.x(ys[j])
     for i,constraint in enumerate(constraints):
-        qc.append(V(constraint, y_nq, ly_nqs[i]), ys + [flag[i]] + ly[:ly_nqs[i]] + ancilla)
+        qc.append(V(constraint, y_nq, ly_nqs[i]), ys + flag[2*i:2*(i+1)] + ly[:ly_nqs[i]])
     qc.x(ys[j])
 
     return qc.to_gate()
 
-def standard(t, r, constraints, y_nq):
+def standard_seq(t, r, constraints, y_nq):
+    print("SEQ")
     ly_nqs = [calc_num_required_acc_qbits(constraint) for constraint in constraints]
 
     ys = list(range(y_nq))[::-1]
-    flag = list(range(y_nq, y_nq + len(constraints)))
-    ancilla = list(range(y_nq + len(constraints), y_nq + len(constraints) + max(ly_nqs) + 2))
+    flag = list(range(y_nq, y_nq + 2*len(constraints)))
+    ancilla = list(range(y_nq + 2*len(constraints), y_nq + 2*len(constraints) + max(ly_nqs)))
 
-    qc = QuantumCircuit(y_nq + len(constraints) + max(ly_nqs) + 2, name="standard")
+    qc = QuantumCircuit(y_nq + 2*len(constraints) + max(ly_nqs), name="standard_seq")
 
     trotter = list(range(y_nq)) + list(range(y_nq-1, -1, -1))
     for _ in range(r):
         for j in trotter:
-            qc.append(N_j(constraints, j, y_nq, ly_nqs), ys + flag + ancilla)
+            qc.append(N_j_seq(constraints, j, y_nq, ly_nqs), ys + flag + ancilla)
             qc.append(RXGate(t/r).control(len(flag)), flag + [ys[j]])
-            qc.append(N_j(constraints, j, y_nq, ly_nqs).inverse(), ys + flag + ancilla)
+            qc.append(N_j_seq(constraints, j, y_nq, ly_nqs).inverse(), ys + flag + ancilla)
 
     return qc.to_gate()
 
-def Vp(constraints, y_nq, ly_nqs):
-    qc = QuantumCircuit(y_nq + sum(ly_nqs) + 2, name="Vp")
+def Cp(constraints, y_nq, ly_nqs):
+    qc = QuantumCircuit(y_nq + sum(ly_nqs) + 2, name="Cp")
     ys = list(range(y_nq))
     lys = [list(range(y_nq + sum(ly_nqs[:i]), y_nq + sum(ly_nqs[:i]) + ly_nq)) for i,ly_nq in enumerate(ly_nqs)]
     flag = list(range(y_nq + sum(ly_nqs), y_nq + sum(ly_nqs) + 2))
@@ -186,23 +187,79 @@ def Vp(constraints, y_nq, ly_nqs):
 
     return qc.to_gate()
 
+def V_par(constraints, y_nq, ly_nqs):
+    qc = QuantumCircuit(y_nq + sum(ly_nqs) + 2, name="V_par")
+    ys = list(range(y_nq))
+    lys = [list(range(y_nq + sum(ly_nqs[:i]), y_nq + sum(ly_nqs[:i]) + ly_nq)) for i,ly_nq in enumerate(ly_nqs)]
+    flag = list(range(y_nq + sum(ly_nqs), y_nq + sum(ly_nqs) + 2))
+
+    for i,constraint in enumerate(constraints):
+        qc.append(L(constraint, y_nq, ly_nqs[i]), ys + lys[i])
+    qc.append(Cp(constraints, y_nq, ly_nqs), ys + sum(lys, start=[]) + flag)
+    for i,constraint in enumerate(constraints):
+        qc.append(L(constraint, y_nq, ly_nqs[i]).inverse(), ys + lys[i])
+
+    return qc.to_gate()
+
+def N_j_par(constraints, j, y_nq, ly_nqs):
+    qc = QuantumCircuit(y_nq + sum(ly_nqs) + 2, name="N_j_par")
+    ys = list(range(y_nq))
+    lys = [list(range(y_nq + sum(ly_nqs[:i]), y_nq + sum(ly_nqs[:i]) + ly_nq)) for i,ly_nq in enumerate(ly_nqs)]
+    flag = list(range(y_nq + sum(ly_nqs), y_nq + sum(ly_nqs) + 2))
+
+    qc.x(ys[j])
+    qc.append(V_par(constraints, y_nq, ly_nqs), ys + sum(lys, start=[]) + flag)
+    qc.x(ys[j])
+
+    return qc.to_gate()
+
+def standard_par(t, r, constraints, y_nq):
+    print("PAR")
+    ly_nqs = [calc_num_required_acc_qbits(constraint) for constraint in constraints]
+
+    ys = list(range(y_nq))[::-1]
+    lys = list(range(y_nq, y_nq + sum(ly_nqs)))
+    flag = list(range(y_nq + sum(ly_nqs), y_nq + sum(ly_nqs) + 2))
+
+    qc = QuantumCircuit(y_nq + sum(ly_nqs) + 2, name="standard_par")
+
+    trotter = list(range(y_nq)) + list(range(y_nq-1, -1, -1))
+    for _ in range(r):
+        for j in trotter:
+            qc.append(N_j_par(constraints, j, y_nq, ly_nqs), ys + lys + flag)
+            qc.append(RXGate(t/r).control(len(flag)), flag + [ys[j]])
+            qc.append(N_j_par(constraints, j, y_nq, ly_nqs).inverse(), ys + lys + flag)
+
+    return qc.to_gate()
+
+def Vp(constraints, y_nq, ly_nqs):
+    qc = QuantumCircuit(y_nq + sum(ly_nqs) + 2, name="Vp")
+    ys = list(range(y_nq))
+    lys = [list(range(y_nq + sum(ly_nqs[:i]), y_nq + sum(ly_nqs[:i]) + ly_nq)) for i,ly_nq in enumerate(ly_nqs)]
+    flag = list(range(y_nq + sum(ly_nqs), y_nq + sum(ly_nqs) + 2))
+
+    qc.append(Cp(constraints, y_nq, ly_nqs), ys + sum(lys, start=[]) + flag)
+
+    return qc.to_gate()
+
 def Np_j(constraints, j, y_nq, ly_nqs):
     qc = QuantumCircuit(y_nq + sum(ly_nqs) + 2, name="Np_j")
     ys = list(range(y_nq))
     lys = [list(range(y_nq + sum(ly_nqs[:i]), y_nq + sum(ly_nqs[:i]) + ly_nq)) for i,ly_nq in enumerate(ly_nqs)]
     flag = list(range(y_nq + sum(ly_nqs), y_nq + sum(ly_nqs) + 2))
 
-    for i,constraint in enumerate(constraints):
-        qc.append(Lp_j(constraint, j, ly_nqs[i]).control(1, ctrl_state='0'), [ys[j]] + lys[i])
-        qc.append(Lm_j(constraint, j, ly_nqs[i]).control(1, ctrl_state='1'), [ys[j]] + lys[i])
-    
     qc.x(ys[j])
-    qc.append(Vp(constraints, y_nq, ly_nqs), ys + sum(lys, start=[]) + flag)
-    qc.x(ys[j])
-    
     for i,constraint in enumerate(constraints):
         qc.append(Lp_j(constraint, j, ly_nqs[i]).control(1, ctrl_state='1'), [ys[j]] + lys[i])
         qc.append(Lm_j(constraint, j, ly_nqs[i]).control(1, ctrl_state='0'), [ys[j]] + lys[i])
+    
+    qc.append(Vp(constraints, y_nq, ly_nqs), ys + sum(lys, start=[]) + flag)
+    
+    for i,constraint in enumerate(constraints):
+        qc.append(Lp_j(constraint, j, ly_nqs[i]).control(1, ctrl_state='0'), [ys[j]] + lys[i])
+        qc.append(Lm_j(constraint, j, ly_nqs[i]).control(1, ctrl_state='1'), [ys[j]] + lys[i])
+
+    qc.x(ys[j])
 
     return qc.to_gate()
 
@@ -258,15 +315,27 @@ def ideal_circuit(t, constraints, y_nq, state):
 
     return qc
 
-def sim_standard_circuit(t, r, constraints, y_nq, state):
+def sim_standard_seq_circuit(t, r, constraints, y_nq, state):
     ly_nqs = [calc_num_required_acc_qbits(constraint) for constraint in constraints]
 
     ys = list(range(y_nq))
-    ancilla = list(range(y_nq, y_nq + max(ly_nqs) + len(constraints) + 2))
+    ancilla = list(range(y_nq, y_nq + max(ly_nqs) + 2*len(constraints)))
 
-    qc = QuantumCircuit(y_nq + max(ly_nqs) + len(constraints) + 2)
+    qc = QuantumCircuit(y_nq + max(ly_nqs) + 2*len(constraints))
     qc.append(StatePreparation(state), ys)
-    qc.append(standard(t, r, constraints, y_nq), ys + ancilla)
+    qc.append(standard_seq(t, r, constraints, y_nq), ys + ancilla)
+
+    return qc
+
+def sim_standard_par_circuit(t, r, constraints, y_nq, state):
+    ly_nqs = [calc_num_required_acc_qbits(constraint) for constraint in constraints]
+
+    ys = list(range(y_nq))
+    ancilla = list(range(y_nq, y_nq + sum(ly_nqs) + 2))
+
+    qc = QuantumCircuit(y_nq + sum(ly_nqs) + 2)
+    qc.append(StatePreparation(state), ys)
+    qc.append(standard_par(t, r, constraints, y_nq), ys + ancilla)
 
     return qc
 
@@ -363,8 +432,6 @@ def create_noise_model(error, *params):
 
 def prepare_circuit(name, pass_manager, qubits, circuit_fn, *params):
     circuit = circuit_fn(*params)
-    # print(circuit.decompose(gates_to_decompose=["modified", "L", "L_dg", "Np_j", "Np_j_dg", "Vp", "Vp_dg"], reps=10).draw('text'))
-    # exit()
     circuit.save_density_matrix(qubits=qubits)
     isa_circuit = pass_manager.run(circuit)
     isa_circuit.name = name
